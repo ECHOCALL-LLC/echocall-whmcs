@@ -1,6 +1,6 @@
 <?php
 /**
- * EchoCall REST API client (OpenAPI 1.24 and later).
+ * EchoCall REST API client (OpenAPI 1.37 and later).
  *
  * - Requests can run as one customer of the reseller (X-EchoCall-Customer).
  *   The hub then scopes every read and write to that customer, so the client
@@ -33,7 +33,7 @@ final class EchoCallApiException extends RuntimeException
 
 final class EchoCallAPI
 {
-    public const VERSION = '2.0.0';
+    public const VERSION = '2.1.0';
     public const DEFAULT_BASE_URL = 'https://hub.echocall.de/api/v1';
 
     private const CONNECT_TIMEOUT = 10;

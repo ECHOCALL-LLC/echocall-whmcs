@@ -6,7 +6,7 @@
 ![WHMCS 8.13 LTS, 9.0, 9.1](https://img.shields.io/badge/WHMCS-8.13%20LTS%20%7C%209.0%20%7C%209.1-65a30d)
 ![PHP 8.2 to 8.4](https://img.shields.io/badge/PHP-8.2%20to%208.4-777bb4)
 
-Version 2.0.0
+Version 2.1.0
 
 Sell AI voice agents and chat agents from your WHMCS installation. The module creates
 the customer account on EchoCall when an order is accepted, keeps suspension,
@@ -44,7 +44,9 @@ The module adds its own pages to the product details page of the service:
 
 - **Overview**: balance, low balance notice, top up by invoice, package and what is
   left of it, usage this month, counts of agents, chatbots and numbers, recent top ups.
-- **Voice agents**: pause and activate, open the knowledge of an agent.
+- **Voice agents**: pause and activate, open the knowledge of an agent, and let an agent
+  call a number: the client picks the number to call from and fills in what the agent
+  needs for this call, then follows the call until it ends.
 - **Chatbots**: pause and activate, copy the embed code, open the knowledge.
 - **Phone numbers**: choose which voice agent answers a number, give a number a label.
 - **Knowledge**: add a web page as a source, see whether it is ready, remove a source.

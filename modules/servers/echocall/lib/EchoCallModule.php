@@ -51,7 +51,7 @@ final class EchoCallModule
     public static function api(array $params): EchoCallAPI
     {
         return new EchoCallAPI(
-            self::option($params, self::OPT_API_KEY),
+            self::apiKey($params),
             self::option($params, self::OPT_BASE_URL, EchoCallAPI::DEFAULT_BASE_URL)
         );
     }
@@ -258,7 +258,16 @@ final class EchoCallModule
     /** A fingerprint of the API key, so caches of two resellers never mix. */
     public static function keyFingerprint(array $params): string
     {
-        return substr(hash('sha256', self::option($params, self::OPT_API_KEY)), 0, 16);
+        return substr(hash('sha256', self::apiKey($params)), 0, 16);
+    }
+
+    /**
+     * The API key in plain text. WHMCS hands a module its settings as they are
+     * stored, and depending on how a product was saved the key arrives encrypted.
+     */
+    public static function apiKey(array $params): string
+    {
+        return self::storedApiKey(self::option($params, self::OPT_API_KEY));
     }
 
     public static function cacheGet(string $key)

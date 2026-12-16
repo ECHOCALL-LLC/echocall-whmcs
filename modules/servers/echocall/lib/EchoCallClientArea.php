@@ -21,14 +21,44 @@ if (!defined('WHMCS')) {
 
 final class EchoCallClientArea
 {
-    public const PAGES = ['overview', 'agents', 'chatbots', 'numbers', 'knowledge', 'integrations', 'wordpress'];
+    public const PAGES = ['overview', 'agents', 'chatbots', 'numbers', 'knowledge', 'call', 'integrations', 'wordpress'];
 
     private const ACTIONS = [
         'agent.status', 'chatbot.status', 'chatbot.embed',
         'number.assign', 'number.label',
         'knowledge.add', 'knowledge.delete',
+        'call.start', 'call.status',
         'topup.create',
     ];
+
+    /** Refusals of the service that have a text of their own; anything else falls back by status. */
+    private const ERRORS = [
+        'agent_not_found' => 'error_agent_not_found',
+        'agent_not_ready' => 'error_agent_not_ready',
+        'invalid_amount' => 'error_generic',
+        'currency' => 'topup_eur_only',
+        'too_many_open' => 'topup_too_many',
+        'customer_suspended' => 'error_suspended',
+        'invalid_input' => 'error_input',
+        'invalid_number' => 'call_error_number',
+        'number_blocked' => 'call_error_blocked',
+        'insufficient_balance' => 'call_error_balance',
+        'call_limit_reached' => 'call_error_limit',
+        'number_not_usable' => 'call_error_not_usable',
+        'number_not_verified' => 'call_error_not_verified',
+        'phone_number_required' => 'call_error_no_line',
+        'call_failed' => 'call_error_not_placed',
+    ];
+
+    /** A call that is not over yet. */
+    private const CALL_RUNNING = ['initiated', 'in_progress'];
+
+    /** Why a call failed, as GET /calls/{id} names it since API 1.37. */
+    private const CALL_FAILURES = ['not_placed', 'destination_not_reachable', 'busy', 'no_answer', 'not_connected'];
+
+    /** The service fills at most 30 placeholders per call, each at most 2000 characters. */
+    private const CALL_MAX_VARIABLES = 30;
+    private const CALL_MAX_VALUE = 2000;
 
     // ── Pages ────────────────────────────────────────────────────────────────
 
@@ -132,6 +162,9 @@ final class EchoCallClientArea
                     'items' => $items,
                 ];
 
+            case 'call':
+                return self::callPage($api, (string)($_GET['ref'] ?? ''), $lang);
+
             case 'integrations':
                 return ['integrations' => self::rows($api->get('/integrations'))];
 
@@ -213,21 +246,25 @@ final class EchoCallClientArea
             self::respond(200, ['ok' => true] + $data);
         } catch (EchoCallApiException $e) {
             EchoCallModule::activity('Client action ' . $action . ' failed: ' . EchoCallModule::failure($e), $serviceId, (int)$params['userid']);
-            $known = [
-                'agent_not_found' => 'error_agent_not_found',
-                'agent_not_ready' => 'error_agent_not_ready',
-                'invalid_amount' => 'error_generic',
-                'currency' => 'topup_eur_only',
-                'too_many_open' => 'topup_too_many',
-                'customer_suspended' => 'error_suspended',
-                'invalid_input' => 'error_input',
-            ];
-            $key = $known[$e->errorCode] ?? ($e->status === 400 ? 'error_input' : 'error_generic');
-            self::respond($e->status >= 400 && $e->status < 500 ? 422 : 502, ['error' => EchoCallI18n::t($lang, $key)]);
+            self::respond($e->status >= 400 && $e->status < 500 ? 422 : 502, ['error' => EchoCallI18n::t($lang, self::errorKey($e))]);
         } catch (Throwable $e) {
             EchoCallModule::activity('Client action ' . $action . ' failed: ' . $e->getMessage(), $serviceId, (int)$params['userid']);
             self::respond(500, ['error' => EchoCallI18n::t($lang, 'error_generic')]);
         }
+    }
+
+    /** The text key for a refusal: its own text where there is one, otherwise by status. */
+    public static function errorKey(EchoCallApiException $e): string
+    {
+        if (isset(self::ERRORS[$e->errorCode])) {
+            return self::ERRORS[$e->errorCode];
+        }
+        return match (true) {
+            $e->status === 404 => 'error_not_found',
+            $e->status === 400 => 'error_input',
+            $e->status === 0, $e->status >= 500 => 'error_unreachable',
+            default => 'error_generic',
+        };
     }
 
     private static function run(string $action, array $params, string $lang): array
@@ -278,6 +315,29 @@ final class EchoCallClientArea
                 $api->post(($kind === 'agent' ? '/agents/' : '/chatbots/') . $ref . '/knowledge', $body);
                 return ['message' => EchoCallI18n::t($lang, 'knowledge_added'), 'reload' => true];
 
+            case 'call.start':
+                // A real call: written once, never retried, so a slow answer cannot dial twice.
+                $ref = self::ref('agent', (string)($in['agent'] ?? ''));
+                $body = [
+                    'agentId' => $ref,
+                    'to' => self::callNumber((string)($in['to'] ?? '')),
+                    'fromPhoneNumberId' => (int)self::ref('number', (string)($in['from'] ?? '')),
+                ];
+                $variables = self::callVariables($in['var'] ?? []);
+                if ($variables !== []) {
+                    $body['variables'] = $variables;
+                }
+                $placed = $api->post('/calls', $body);
+                $id = (int)($placed['id'] ?? 0);
+                if ($id <= 0) {
+                    throw new EchoCallApiException('EchoCall did not return a call id.', 502, 'call_failed');
+                }
+                return ['call' => self::callState(['id' => $id, 'status' => 'initiated', 'to' => (string)($placed['to'] ?? $body['to'])], $lang)];
+
+            case 'call.status':
+                $state = $api->get('/calls/' . self::ref('call', (string)($in['call'] ?? '')));
+                return ['call' => self::callState($state, $lang)];
+
             case 'knowledge.delete':
                 $kind = ($in['kind'] ?? '') === 'chatbot' ? 'chatbot' : 'agent';
                 $ref = self::ref($kind, (string)($in['id'] ?? ''));
@@ -286,6 +346,137 @@ final class EchoCallClientArea
                 return ['message' => EchoCallI18n::t($lang, 'knowledge_deleted'), 'reload' => true];
         }
         throw new EchoCallApiException('Unknown action.', 400, 'invalid_input');
+    }
+
+    // ── Calls ────────────────────────────────────────────────────────────────
+
+    /**
+     * The page on which one voice agent places one real call: the numbers it may
+     * call from (the agent's own line first) and a field for every placeholder in
+     * its instructions, which is how the client hands it the task of this call.
+     */
+    private static function callPage(EchoCallAPI $api, string $raw, string $lang): array
+    {
+        $ref = self::ref('agent', $raw);
+        $agent = $api->get('/agents/' . $ref);
+        $agent = isset($agent['data']) && is_array($agent['data']) ? $agent['data'] : $agent;
+        $agentNumber = (int)substr($ref, 6);
+
+        $lines = [];
+        foreach (self::rows($api->get('/phone-numbers', ['perPage' => 100])) as $number) {
+            if (!self::canCall($number)) {
+                continue;
+            }
+            $lines[] = [
+                'id' => (int)$number['id'],
+                'number' => (string)($number['phoneNumber'] ?? ''),
+                'label' => (string)($number['friendlyName'] ?? ''),
+                'own' => (int)($number['voiceAgentId'] ?? 0) === $agentNumber,
+            ];
+        }
+        usort($lines, static fn (array $a, array $b): int => (int)$b['own'] <=> (int)$a['own']);
+
+        $name = (string)($agent['name'] ?? '');
+        return [
+            'ref' => $ref,
+            'agentName' => $name,
+            'callTitle' => EchoCallI18n::t($lang, 'call_title', ['name' => $name]),
+            'lines' => $lines,
+            'variables' => self::placeholders((string)($agent['systemPrompt'] ?? ''), (string)($agent['firstMessage'] ?? '')),
+        ];
+    }
+
+    /** An active number of the client that is enabled for outbound calls and not waiting for its review. */
+    private static function canCall(array $number): bool
+    {
+        return (int)($number['id'] ?? 0) > 0
+            && ($number['status'] ?? '') === 'active'
+            && ($number['supportsOutbound'] ?? true) !== false
+            && !in_array($number['kycStatus'] ?? '', ['pending', 'rejected'], true);
+    }
+
+    /**
+     * The {{placeholders}} of the agent's prompt and first message, in the order
+     * they first appear. system__ names are filled by the service on every call.
+     */
+    public static function placeholders(string ...$texts): array
+    {
+        $names = [];
+        foreach ($texts as $text) {
+            preg_match_all('/\{\{\s*([A-Za-z_][A-Za-z0-9_]{0,63})\s*\}\}/', $text, $matches);
+            foreach ($matches[1] as $name) {
+                if (stripos($name, 'system__') === 0 || in_array($name, $names, true)) {
+                    continue;
+                }
+                $names[] = $name;
+            }
+        }
+        return array_slice($names, 0, self::CALL_MAX_VARIABLES);
+    }
+
+    /** The number to call in E.164: spaces, dashes, dots, slashes and brackets go, a leading 00 becomes +. */
+    private static function callNumber(string $raw): string
+    {
+        $number = preg_replace('/[\s\-.\/()]/u', '', trim($raw)) ?? '';
+        if (str_starts_with($number, '00')) {
+            $number = '+' . substr($number, 2);
+        }
+        if (!preg_match('/^\+[1-9]\d{7,14}$/', $number)) {
+            throw new EchoCallApiException('The number needs its country code.', 400, 'invalid_number');
+        }
+        return $number;
+    }
+
+    /** Filled placeholders from the form, as the service takes them. Empty ones are left out. */
+    private static function callVariables($raw): array
+    {
+        if (!is_array($raw)) {
+            return [];
+        }
+        $variables = [];
+        foreach ($raw as $name => $value) {
+            if (!is_string($name) || !preg_match('/^[A-Za-z_][A-Za-z0-9_]{0,63}$/', $name) || stripos($name, 'system__') === 0 || !is_string($value)) {
+                continue;
+            }
+            $value = trim(strip_tags($value));
+            if ($value === '') {
+                continue;
+            }
+            if (mb_strlen($value) > self::CALL_MAX_VALUE) {
+                throw new EchoCallApiException('A field is too long.', 400, 'invalid_input');
+            }
+            $variables[$name] = $value;
+            if (count($variables) >= self::CALL_MAX_VARIABLES) {
+                break;
+            }
+        }
+        return $variables;
+    }
+
+    /** Where a call stands, as the page shows it: still running, or what it came to. */
+    private static function callState(array $call, string $lang): array
+    {
+        $status = (string)($call['status'] ?? '');
+        $running = in_array($status, self::CALL_RUNNING, true);
+        $ok = $status === 'completed';
+        if ($running) {
+            $text = EchoCallI18n::t($lang, 'call_calling', ['number' => (string)($call['to'] ?? '')]);
+        } elseif ($ok) {
+            $text = EchoCallI18n::t($lang, 'call_done', ['duration' => self::clock((int)($call['duration'] ?? 0))]);
+        } elseif ($status === 'abandoned' || $status === 'no_record') {
+            $text = EchoCallI18n::t($lang, 'call_' . $status);
+        } else {
+            $reason = (string)($call['failureReason'] ?? '');
+            $text = EchoCallI18n::t($lang, 'call_failed_' . (in_array($reason, self::CALL_FAILURES, true) ? $reason : 'not_connected'));
+        }
+        return ['id' => (int)($call['id'] ?? 0), 'running' => $running, 'ok' => $ok, 'text' => $text];
+    }
+
+    /** Seconds as m:ss, the way a phone shows a call. */
+    private static function clock(int $seconds): string
+    {
+        $seconds = max(0, $seconds);
+        return intdiv($seconds, 60) . ':' . str_pad((string)($seconds % 60), 2, '0', STR_PAD_LEFT);
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
@@ -361,7 +552,9 @@ final class EchoCallClientArea
                 'key' => $key,
                 'label' => $t['nav_' . $key] ?? $key,
                 'url' => $base . '&ecpage=' . $key,
-                'active' => $page === $key || ($page === 'knowledge' && $key === (($_GET['kind'] ?? '') === 'chatbot' ? 'chatbots' : 'agents')),
+                'active' => $page === $key
+                    || ($page === 'knowledge' && $key === (($_GET['kind'] ?? '') === 'chatbot' ? 'chatbots' : 'agents'))
+                    || ($page === 'call' && $key === 'agents'),
             ];
         }
         return $items;

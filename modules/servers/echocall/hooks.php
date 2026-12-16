@@ -13,7 +13,7 @@
  * suspensions, for example for abuse.
  *
  * @package EchoCall
- * @version 2.0.0
+ * @version 2.1.0
  * @license Apache-2.0
  */
 

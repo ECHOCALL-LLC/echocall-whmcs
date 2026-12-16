@@ -10,7 +10,7 @@
  * modules/servers/echocall/. Source: https://github.com/ECHOCALL-LLC/echocall-whmcs
  *
  * @package  EchoCall
- * @version  2.0.0
+ * @version  2.1.0
  * @license  Apache-2.0
  * @link     https://github.com/ECHOCALL-LLC/echocall-whmcs
  */
@@ -156,7 +156,8 @@ function echocall_CreateAccount(array $params): string
             'address' => $client['address1'] ?? null,
             'city' => $client['city'] ?? null,
             'postcode' => $client['postcode'] ?? null,
-            'country' => $client['countryname'] ?? ($client['country'] ?? null),
+            // The ISO code is unambiguous; EchoCall also reads the phone number in its country.
+            'country' => $client['country'] ?? ($client['countryname'] ?? null),
             'vatId' => $client['tax_id'] ?? null,
             'language' => EchoCallModule::language($params),
             'sendWelcomeEmail' => EchoCallModule::flag($params, EchoCallModule::OPT_WELCOME_MAIL),
@@ -192,9 +193,11 @@ function echocall_CreateAccount(array $params): string
         $credit = EchoCallModule::startCredit($params);
         if ($created && $credit > 0) {
             try {
+                // A credit given away: no invoice, and the customer sees "Goodwill credit".
                 $api->post('/resellers/customers/' . $customerId . '/balance/add', [
                     'amount' => $credit,
                     'description' => 'Start credit, WHMCS service #' . (int)$params['serviceid'],
+                    'kind' => 'goodwill',
                 ]);
             } catch (Throwable $e) {
                 EchoCallModule::activity('Start credit not booked: ' . EchoCallModule::failure($e), (int)$params['serviceid'], (int)$params['userid']);
@@ -381,7 +384,7 @@ function echocall_AdminServicesTabFields(array $params): array
         $fields['Portal'] = '<a href="' . $esc($portal) . '" target="_blank" rel="noopener noreferrer">' . $esc($portal) . '</a>';
     }
     $fields['Add Credit (EUR)'] = '<input type="text" name="echocall_credit" class="form-control input-100" inputmode="decimal" autocomplete="off" placeholder="0,00">'
-        . ' <input type="text" name="echocall_credit_reason" class="form-control input-300" maxlength="120" autocomplete="off" placeholder="Reason (shown to the customer)">';
+        . ' <input type="text" name="echocall_credit_reason" class="form-control input-300" maxlength="120" autocomplete="off" placeholder="Internal note (the customer sees Goodwill credit)">';
     return $fields;
 }
 
@@ -400,6 +403,7 @@ function echocall_AdminServicesTabFieldsSave(array $params): void
         EchoCallModule::api($params)->post('/resellers/customers/' . $customerId . '/balance/add', [
             'amount' => $amount,
             'description' => $reason !== '' ? mb_substr($reason, 0, 120) : 'Credit from your provider',
+            'kind' => 'goodwill',
         ]);
         EchoCallModule::activity(sprintf('Admin credited %.2f EUR', $amount), (int)$params['serviceid'], (int)$params['userid']);
     } catch (Throwable $e) {

@@ -1,4 +1,4 @@
-{* EchoCall client area, module 2.0.0. One template for every page so no include path depends on the WHMCS installation. *}
+{* EchoCall client area, module 2.1.0. One template for every page so no include path depends on the WHMCS installation. *}
 {assign var="t" value=$ec.t}
 <link rel="stylesheet" href="{$WEB_ROOT|escape:'html'}/{$ec.assetBase|escape:'html'}/css/echocall.css?v={$ec.version|escape:'url'}">
 <script src="{$WEB_ROOT|escape:'html'}/{$ec.assetBase|escape:'html'}/js/echocall.js?v={$ec.version|escape:'url'}" defer></script>
@@ -147,6 +147,7 @@
                             </div>
                             <span class="ec-pill ec-pill-{if $agent.status == 'active'}success{else}neutral{/if}">{if $agent.status == 'active'}{$t.status_active|escape:'html'}{else}{$t.status_paused|escape:'html'}{/if}</span>
                             <div class="ec-row-actions">
+                                <a class="ec-button" href="{$ec.baseUrl|escape:'html'}&amp;ecpage=call&amp;ref={$agent.id|escape:'url'}">{$t.call_button|escape:'html'}<span class="ec-sr"> {$agent.name|escape:'html'}</span></a>
                                 <a class="ec-button" href="{$ec.baseUrl|escape:'html'}&amp;ecpage=knowledge&amp;kind=agent&amp;ref={$agent.id|escape:'url'}">{$t.knowledge|escape:'html'}<span class="ec-sr"> {$agent.name|escape:'html'}</span></a>
                                 <form data-ec-action="agent.status">
                                     <input type="hidden" name="id" value="{$agent.id|escape:'html'}">
@@ -161,6 +162,62 @@
                 <div class="ec-empty">
                     <h4>{$t.agents_empty_title|escape:'html'}</h4>
                     <p>{$t.agents_empty_body|escape:'html'}</p>
+                </div>
+            {/if}
+        </section>
+
+    {* ── One real call by a voice agent ────────────────────────────────── *}
+    {elseif $ec.page == 'call' && !$ec.error}
+        <section class="ec-section" aria-labelledby="ec-call-title">
+            <a class="ec-link ec-back" href="{$ec.baseUrl|escape:'html'}&amp;ecpage=agents">{$t.back_agents|escape:'html'}</a>
+            <div class="ec-section-head">
+                <h3 id="ec-call-title">{$ec.callTitle|escape:'html'}</h3>
+                <p class="ec-hint">{$t.call_intro|escape:'html'}</p>
+            </div>
+            {if $ec.lines}
+                <form class="ec-form" data-ec-action="call.start" data-ec-call="ec-call-status">
+                    <input type="hidden" name="agent" value="{$ec.ref|escape:'html'}">
+                    <div class="ec-field">
+                        <label for="ec-call-to">{$t.call_to|escape:'html'}</label>
+                        <input id="ec-call-to" type="tel" name="to" required maxlength="32" inputmode="tel" autocomplete="tel" spellcheck="false" aria-describedby="ec-call-to-hint">
+                        <p class="ec-field-hint" id="ec-call-to-hint">{$t.call_to_hint|escape:'html'}</p>
+                    </div>
+                    <div class="ec-field">
+                        <label for="ec-call-from">{$t.call_from|escape:'html'}</label>
+                        <select id="ec-call-from" name="from" required>
+                            {foreach $ec.lines as $line}
+                                <option value="{$line.id|escape:'html'}">{$line.number|escape:'html'}{if $line.own} · {$t.call_own_line|escape:'html'}{elseif $line.label} · {$line.label|escape:'html'}{/if}</option>
+                            {/foreach}
+                        </select>
+                    </div>
+                    {if $ec.variables}
+                        <fieldset class="ec-fieldset" aria-describedby="ec-call-vars-hint">
+                            <legend>{$t.call_variables|escape:'html'}</legend>
+                            <p class="ec-field-hint" id="ec-call-vars-hint">{$t.call_variables_hint|escape:'html'}</p>
+                            {foreach $ec.variables as $name}
+                                <div class="ec-field">
+                                    <label for="ec-call-var-{$name|escape:'html'}">{$name|escape:'html'}</label>
+                                    <input id="ec-call-var-{$name|escape:'html'}" type="text" name="var[{$name|escape:'html'}]" required maxlength="2000" autocomplete="off">
+                                </div>
+                            {/foreach}
+                        </fieldset>
+                    {/if}
+                    <div class="ec-form-actions">
+                        <button type="submit" class="ec-button ec-button-primary" data-ec-label-again="{$t.call_again|escape:'html'}">{$t.call_start|escape:'html'}</button>
+                    </div>
+                </form>
+                <div class="ec-call-status" id="ec-call-status" data-ec-msg-lost="{$t.call_lost|escape:'html'}" hidden>
+                    <div class="ec-call-line">
+                        <p class="ec-call-text" role="status" aria-live="polite"></p>
+                        <span class="ec-call-timer ec-tabular" aria-hidden="true"></span>
+                    </div>
+                    <p class="ec-hint ec-call-hint">{$t.call_running_hint|escape:'html'}</p>
+                </div>
+            {else}
+                <div class="ec-empty">
+                    <h4>{$t.call_no_numbers_title|escape:'html'}</h4>
+                    <p>{$t.call_no_numbers_body|escape:'html'}</p>
+                    <a class="ec-button" href="{$ec.baseUrl|escape:'html'}&amp;ecpage=numbers">{$t.call_to_numbers|escape:'html'}</a>
                 </div>
             {/if}
         </section>

@@ -1,5 +1,5 @@
 /*
- * EchoCall client area for WHMCS, module 2.0.0.
+ * EchoCall client area for WHMCS, module 2.1.0.
  *
  * - "auto" theme: reads the background of the WHMCS page around the module
  *   and picks light or dark to match, falling back to the system setting.
@@ -122,13 +122,43 @@
             data.set(submitter.name, submitter.value);
         }
         data.set('ec_action', form.getAttribute('data-ec-action'));
+
+        // A new call starts from a clean state: the last one's result goes.
+        var panel = document.getElementById(form.getAttribute('data-ec-call') || '');
+        if (panel) {
+            panel.hidden = true;
+            panel.removeAttribute('data-kind');
+        }
+
+        setBusy(form, true);
+        post(data).then(function (result) {
+            if (!result.body || typeof result.body !== 'object') {
+                // WHMCS answered with a page, usually the login after the session ran out.
+                show(msgSession, 'error');
+                return;
+            }
+            if (!result.ok || !result.body.ok) {
+                show(typeof result.body.error === 'string' ? result.body.error : msgError, 'error');
+                return;
+            }
+            handle(form, result.body);
+        }).catch(function () {
+            show(msgError, 'error');
+        }).then(function () {
+            // A running call keeps its form closed until it is over.
+            if (!form.hasAttribute('data-ec-hold')) {
+                setBusy(form, false);
+            }
+        });
+    });
+
+    /** Posts to the module and reads the answer as JSON; body is null when WHMCS sent a page instead. */
+    function post(data) {
         data.set('ec_token', token);
         if (whmcsToken) {
             data.set('token', whmcsToken);
         }
-
-        setBusy(form, true);
-        window.fetch(endpoint, {
+        return window.fetch(endpoint, {
             method: 'POST',
             body: data,
             credentials: 'same-origin',
@@ -143,25 +173,14 @@
                 }
                 return { ok: response.ok, body: body };
             });
-        }).then(function (result) {
-            if (!result.body || typeof result.body !== 'object') {
-                // WHMCS answered with a page, usually the login after the session ran out.
-                show(msgSession, 'error');
-                return;
-            }
-            if (!result.ok || !result.body.ok) {
-                show(typeof result.body.error === 'string' ? result.body.error : msgError, 'error');
-                return;
-            }
-            handle(form, result.body);
-        }).catch(function () {
-            show(msgError, 'error');
-        }).then(function () {
-            setBusy(form, false);
         });
-    });
+    }
 
     function handle(form, body) {
+        if (body.call && typeof body.call === 'object') {
+            follow(form, body.call);
+            return;
+        }
         if (typeof body.redirect === 'string') {
             // Only ever the invoice of a top up.
             if (/^viewinvoice\.php\?id=\d+$/.test(body.redirect)) {
@@ -188,6 +207,109 @@
                 window.location.reload();
             }, 700);
         }
+    }
+
+    // ── A call in progress ───────────────────────────────────────────────
+
+    var POLL_MS = 4000;
+    var POLL_LIMIT = 1800; // two hours
+    var LOST_AFTER = 3;
+
+    /** Follows a placed call until it is over, then opens the form for the next one. */
+    function follow(form, call) {
+        var panel = document.getElementById(form.getAttribute('data-ec-call') || '');
+        if (!panel) {
+            return;
+        }
+        var text = panel.querySelector('.ec-call-text');
+        var timer = panel.querySelector('.ec-call-timer');
+        var hint = panel.querySelector('.ec-call-hint');
+        var started = Date.now();
+        var failures = 0;
+        var polls = 0;
+        var ticker = 0;
+
+        function say(message) {
+            // Only a new sentence is announced, never the same one again.
+            if (text.textContent !== message) {
+                text.textContent = message;
+            }
+        }
+
+        function tick() {
+            var seconds = Math.floor((Date.now() - started) / 1000);
+            timer.textContent = Math.floor(seconds / 60) + ':' + ('0' + (seconds % 60)).slice(-2);
+        }
+
+        function finish(kind, message) {
+            window.clearInterval(ticker);
+            say(message);
+            timer.textContent = '';
+            hint.hidden = true;
+            panel.setAttribute('data-kind', kind);
+            form.removeAttribute('data-ec-hold');
+            setBusy(form, false);
+            var button = form.querySelector('[data-ec-label-again]');
+            if (button) {
+                button.textContent = button.getAttribute('data-ec-label-again');
+            }
+        }
+
+        function lost() {
+            finish('warning', panel.getAttribute('data-ec-msg-lost') || msgError);
+        }
+
+        function next() {
+            if (polls >= POLL_LIMIT) {
+                lost();
+                return;
+            }
+            window.setTimeout(poll, POLL_MS);
+        }
+
+        function poll() {
+            polls += 1;
+            var data = new FormData();
+            data.set('ec_action', 'call.status');
+            data.set('call', String(call.id));
+            post(data).then(function (result) {
+                var state = result.body && result.ok && result.body.ok ? result.body.call : null;
+                if (!state || typeof state.text !== 'string') {
+                    throw new Error('status');
+                }
+                failures = 0;
+                if (state.running) {
+                    say(state.text);
+                    next();
+                    return;
+                }
+                finish(state.ok ? 'ok' : 'error', state.text);
+            }).catch(function () {
+                failures += 1;
+                if (failures >= LOST_AFTER) {
+                    lost();
+                    return;
+                }
+                next();
+            });
+        }
+
+        panel.removeAttribute('data-kind');
+        panel.hidden = false;
+        say(call.text);
+        if (!call.running) {
+            finish(call.ok ? 'ok' : 'error', call.text);
+            return;
+        }
+        hint.hidden = false;
+        form.setAttribute('data-ec-hold', 'true');
+        setBusy(form, true);
+        tick();
+        ticker = window.setInterval(tick, 1000);
+        // The form is closed now, so the place to be is the call itself.
+        panel.setAttribute('tabindex', '-1');
+        panel.focus();
+        next();
     }
 
     // ── Copy ─────────────────────────────────────────────────────────────

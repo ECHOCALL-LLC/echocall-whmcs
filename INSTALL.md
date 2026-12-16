@@ -1,6 +1,6 @@
 # Installing the EchoCall module
 
-Version 2.0.0 for WHMCS 8.13 (LTS), 9.0 and 9.1 on PHP 8.2 to 8.4.
+Version 2.1.0 for WHMCS 8.13 (LTS), 9.0 and 9.1 on PHP 8.2 to 8.4.
 
 ## 1. Get an API key
 
@@ -71,6 +71,7 @@ success message means the key works and the API is reachable.
 | Create fails with "does not belong to your partner account" | The email address is already registered on EchoCall by someone else. Use another address. |
 | Client area says the service is not linked | Use **Relink By Email** or create the account again with **Create**. |
 | Top up buttons missing | Setting 11 is empty, or the client's currency is not EUR. |
+| The call page says there is no number for calls | The client needs an active phone number that may call out and is not waiting for its review. |
 | Old pages or styles after an update | Clear the template cache under **Utilities > System > System Cleanup**. |
 
 Failures are noted in **Utilities > Logs > Activity Log**. For the API calls themselves,

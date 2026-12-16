@@ -2,6 +2,28 @@
 
 All notable changes to the EchoCall module for WHMCS are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the module uses [Semantic Versioning](https://semver.org/).
 
+## [2.1.0] - 2026-12-16
+
+Works with the EchoCall API 1.37 and later, which hub.echocall.de runs. Replace the module folder as usual; there is nothing to set up.
+
+### Added
+
+- A voice agent can call a number. On the Voice agents page, Call opens a page where the client enters the number, picks the number to call from (the agent's own number comes first) and fills in the fields the agent's instructions ask for, such as a name or an appointment. The page follows the call until it ends and then says how long it took or why it did not connect. Premium and special numbers cannot be called, and a call is billed by the minute like any other.
+
+### Changed
+
+- Start credit and credit given in the admin area are booked as goodwill credit. That is what the customer sees on EchoCall; the reason you enter stays an internal note.
+- A top up paid by WHMCS invoice is booked as a balance correction with the invoice number as its reason, so EchoCall issues no second invoice for money you have already invoiced.
+- The country of the client is passed on as its two letter code.
+- Errors from EchoCall are shown in the language of the client for more cases, among them a balance that is too low for a call and a number that cannot be called.
+
+### Fixed
+
+- A top up whose booking timed out after EchoCall had already booked it was booked a second time by the next cron run. Since EchoCall API 1.31 the reason of a booking is kept apart from its description, so the module no longer found its own booking. It now reads the reason where the API keeps it and still understands older answers.
+- Depending on how a product was saved, WHMCS hands the API key to the module encrypted, and EchoCall then refused the request. The module now reads the key in plain text for every request.
+- Buttons that are links, such as Open in Portal, took the link colour of the theme and were hard to read on the blue button. They keep the button colours now.
+- Themes that centre the product details no longer centre the text of the module.
+
 ## [2.0.0] - 2026-11-24
 
 Rebuilt on the current EchoCall REST API v1. Existing products keep their settings.
@@ -35,4 +57,5 @@ Rebuilt on the current EchoCall REST API v1. Existing products keep their settin
 
 - First version.
 
+[2.1.0]: https://github.com/ECHOCALL-LLC/echocall-whmcs/releases/tag/v2.1.0
 [2.0.0]: https://github.com/ECHOCALL-LLC/echocall-whmcs/releases/tag/v2.0.0

@@ -12,6 +12,12 @@
  * "booking" (the process died after asking EchoCall) is settled by looking for
  * its booking text in the customer's transactions before anything is retried.
  *
+ * The booking is a correction, not a payment received: WHMCS already invoiced
+ * the client, and a payment received would make EchoCall issue a second
+ * invoice in the partner's name. Since API 1.31 EchoCall keeps the booking text
+ * in the transaction's metadata as `reason` and shows the customer a neutral
+ * text instead; bookings made before carry it as their description.
+ *
  * @package EchoCall
  */
 
@@ -52,7 +58,7 @@ final class EchoCallTopups
         });
     }
 
-    /** The invoice text, also the booking text EchoCall stores (used to settle stuck rows). */
+    /** The booking text EchoCall stores with the transaction (used to settle stuck rows). */
     public static function bookingText(int $invoiceId): string
     {
         return 'Top up, WHMCS invoice #' . $invoiceId;
@@ -217,6 +223,7 @@ final class EchoCallTopups
             EchoCallModule::api($params)->post('/resellers/customers/' . (int)$row->customer_id . '/balance/add', [
                 'amount' => (float)$row->amount,
                 'description' => self::bookingText((int)$row->invoice_id),
+                'kind' => 'correction',
             ]);
             self::markBooked($row);
         } catch (Throwable $e) {
@@ -239,7 +246,7 @@ final class EchoCallTopups
             $list = EchoCallModule::api($params)->get('/resellers/customers/' . (int)$row->customer_id . '/transactions', ['limit' => 200]);
             $text = self::bookingText((int)$row->invoice_id);
             foreach (($list['data'] ?? []) as $tx) {
-                if (is_array($tx) && ($tx['description'] ?? '') === $text) {
+                if (is_array($tx) && self::transactionText($tx) === $text) {
                     self::markBooked($row);
                     return;
                 }
@@ -251,6 +258,19 @@ final class EchoCallTopups
         } catch (Throwable $e) {
             // EchoCall not reachable: leave the row as it is and look again tomorrow.
         }
+    }
+
+    /** The booking text of a transaction: `reason` in its metadata (API 1.31 and later) or its description. */
+    public static function transactionText(array $tx): string
+    {
+        $meta = $tx['metadata'] ?? null;
+        if (is_string($meta) && $meta !== '') {
+            $meta = json_decode($meta, true);
+        }
+        if (is_array($meta) && is_string($meta['reason'] ?? null) && $meta['reason'] !== '') {
+            return $meta['reason'];
+        }
+        return is_string($tx['description'] ?? null) ? $tx['description'] : '';
     }
 
     private static function markBooked(object $row): void
